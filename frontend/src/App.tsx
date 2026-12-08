@@ -1,121 +1,170 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useEffect, useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
 import './App.css'
 
+type Role = { id: string; label: string }
+
+type Citation = {
+  id: string
+  doc_title: string
+  para: number
+  text: string
+}
+
+type AskResponse = {
+  answer: string
+  abstained: boolean
+  citations: Citation[]
+  reason: string
+}
+
+type Message = {
+  id: number
+  kind: 'question' | 'answer'
+  text: string
+  response?: AskResponse
+}
+
 function App() {
-  const [count, setCount] = useState(0)
+  const [roles, setRoles] = useState<Role[]>([])
+  const [role, setRole] = useState('')
+  const [question, setQuestion] = useState('')
+  const [messages, setMessages] = useState<Message[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    fetch('/api/roles')
+      .then((response) => {
+        if (!response.ok) throw new Error('Could not load roles')
+        return response.json()
+      })
+      .then((data: Role[]) => {
+        setRoles(data)
+        if (data.length) setRole(data[0].id)
+      })
+      .catch((err: Error) => setError(err.message))
+  }, [])
+
+  const roleLabel = useMemo(
+    () => roles.find((item) => item.id === role)?.label ?? 'Your role',
+    [role, roles],
+  )
+
+  async function submitQuestion(event: FormEvent) {
+    event.preventDefault()
+    const text = question.trim()
+    if (!text || !role || loading) return
+
+    setLoading(true)
+    setError('')
+    setMessages((current) => [
+      ...current,
+      { id: Date.now(), kind: 'question', text },
+    ])
+    setQuestion('')
+
+    try {
+      const response = await fetch('/api/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role, question: text }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail ?? 'The request failed')
+      setMessages((current) => [
+        ...current,
+        { id: Date.now() + 1, kind: 'answer', text: data.answer, response: data },
+      ])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The request failed')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">S</span>
+          <span>Scope</span>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
+        <label className="role-picker">
+          <span>Simulate role</span>
+          <select value={role} onChange={(event) => setRole(event.target.value)}>
+            {roles.map((item) => (
+              <option key={item.id} value={item.id}>{item.label}</option>
+            ))}
+          </select>
+        </label>
+      </header>
+
+      <section className="workspace">
+        <div className="intro">
+          <p className="eyebrow">Permission-aware knowledge</p>
+          <h1>Ask Scope</h1>
+          <p>Simulating {roleLabel}: results use this role’s document access.</p>
+          <p className="demo-notice">Demo only — the selected role is not authenticated.</p>
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
+
+        <div className="conversation" aria-live="polite">
+          {messages.length === 0 && (
+            <div className="empty-state">
+              <div className="empty-icon" aria-hidden="true">?</div>
+              <p>Ask a question about company policies or engineering practices.</p>
+            </div>
+          )}
+          {messages.map((message) => (
+            <article key={message.id} className={`message ${message.kind}`}>
+              {message.kind === 'question' ? (
+                <p>{message.text}</p>
+              ) : (
+                <>
+                  <p>{message.text}</p>
+                  {message.response?.citations.length ? (
+                    <div className="citations">
+                      <span>Sources</span>
+                      {message.response.citations.map((citation) => (
+                        <details key={citation.id}>
+                          <summary>{citation.doc_title} · section {citation.para}</summary>
+                          <p>{citation.text}</p>
+                        </details>
+                      ))}
+                    </div>
+                  ) : null}
+                  {message.response?.abstained && (
+                    <span className="abstained">No verified answer available</span>
+                  )}
+                </>
+              )}
+            </article>
+          ))}
+          {loading && (
+            <div className="thinking"><span /><span /><span /> Searching accessible documents</div>
+          )}
+        </div>
+
+        {error && <div className="error" role="alert">{error}</div>}
+
+        <form className="question-form" onSubmit={submitQuestion}>
+          <label htmlFor="question">Your question</label>
+          <div className="input-row">
+            <input
+              id="question"
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              placeholder="What policy applies to my team?"
+              maxLength={500}
+              disabled={loading || !role}
+            />
+            <button type="submit" disabled={loading || !role || !question.trim()}>
+              Ask
+            </button>
+          </div>
+        </form>
       </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+    </main>
   )
 }
 
