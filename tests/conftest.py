@@ -1,0 +1,130 @@
+import hashlib
+import json
+import re
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+import app.llm
+import app.main
+from app.auth import DEMO_USERS, initialize_auth
+from app.main import create_app
+
+
+ROLE_FACTS = {
+    "intern": "copper comet",
+    "engineer": "silver satellite",
+    "eng_manager": "violet orbit",
+    "finance": "amber ledger",
+    "hr": "crimson garden",
+}
+
+
+class FakeEmbedder:
+    model_name = "test-token-hash-v1"
+    dimensions = 256
+
+    def _embed(self, text: str) -> np.ndarray:
+        vector = np.zeros(self.dimensions, dtype=np.float32)
+        for token in re.findall(r"[a-z0-9]+", text.lower()):
+            digest = hashlib.sha256(token.encode("utf-8")).digest()
+            index = int.from_bytes(digest[:4], "big") % self.dimensions
+            vector[index] += 1.0 if digest[4] & 1 else -1.0
+        norm = np.linalg.norm(vector)
+        return vector / norm if norm else vector
+
+    def documents(self, texts: list[str]) -> np.ndarray:
+        return np.vstack([self._embed(text) for text in texts])
+
+    def query(self, text: str) -> np.ndarray:
+        return self._embed(text)
+
+
+class SpyGenerate:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(
+        self, system: str, prompt: str, max_output_tokens: int = 600
+    ) -> str:
+        self.calls.append((system, prompt, max_output_tokens))
+        if max_output_tokens == 32:
+            return json.dumps({"supported": True})
+        match = re.search(r'<context id="([^"]+)">', prompt)
+        citations = [match.group(1)] if match else []
+        return json.dumps(
+            {
+                "answer": "The synthetic record confirms the requested detail.",
+                "citations": citations,
+            }
+        )
+
+
+@pytest.fixture(autouse=True)
+def isolate_auth_and_disable_network(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "test-only-signing-secret-1234567890")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(
+        app.llm,
+        "get_client",
+        lambda: (_ for _ in ()).throw(AssertionError("network call in test")),
+    )
+    initialize_auth()
+    with app.main._ask_requests_lock:
+        app.main._ask_requests.clear()
+
+
+@pytest.fixture
+def role_corpus(tmp_path):
+    docs_dir = tmp_path / "synthetic-docs"
+    docs_dir.mkdir()
+    for role, fact in ROLE_FACTS.items():
+        (docs_dir / f"{role}.md").write_text(
+            f"""---
+title: Synthetic {role} memo
+allowed_roles:
+  - {role}
+---
+# Synthetic details
+The {role} reference marker is {fact}.
+""",
+            encoding="utf-8",
+        )
+    return docs_dir
+
+
+@pytest.fixture
+def api_client(role_corpus):
+    generator = SpyGenerate()
+    application = create_app(
+        embedder_factory=FakeEmbedder,
+        answer_generator=generator,
+        docs_dir=role_corpus,
+        chunk_db_path=":memory:",
+        embedding_cache_path=":memory:",
+        rate_limit_per_min=1000,
+    )
+    with TestClient(application) as client:
+        client.generator = generator
+        yield client
+
+
+@pytest.fixture
+def login():
+    def _login(client, email="ava@scope.dev"):
+        response = client.post("/api/login", json={"email": email})
+        assert response.status_code == 200
+        return response.json()
+
+    return _login
+
+
+@pytest.fixture
+def role_facts():
+    return ROLE_FACTS.copy()
+
+
+@pytest.fixture
+def demo_users():
+    return DEMO_USERS.copy()
