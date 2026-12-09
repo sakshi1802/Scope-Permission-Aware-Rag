@@ -74,7 +74,7 @@ def answer_question(question, role, store, generate, top_k=4, min_score=0.55) ->
         return abstain("missing_answer_or_citations")
 
     hits_by_id = {hit.id: hit for hit in hits}
-    if any(cid not in hits_by_id for cid in cited):
+    if any(not isinstance(cid, str) or cid not in hits_by_id for cid in cited):
         return abstain("invalid_citation")
 
     cited_hits = [hits_by_id[cid] for cid in dict.fromkeys(cited)]
