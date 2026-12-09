@@ -1,8 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
 
-type Role = { id: string; label: string }
+type DemoUser = {
+  name: string
+  email: string
+  role_label: string
+}
+
+type User = DemoUser & {
+  role: string
+}
 
 type Citation = {
   id: string
@@ -23,41 +31,84 @@ type Message = {
   kind: 'question' | 'answer'
   text: string
   response?: AskResponse
+  answeredAs?: string
+}
+
+type Session = {
+  token: string
+  user: User
 }
 
 function App() {
-  const [roles, setRoles] = useState<Role[]>([])
-  const [role, setRole] = useState('')
+  const [demoUsers, setDemoUsers] = useState<DemoUser[]>([])
+  const [selectedEmail, setSelectedEmail] = useState('')
+  const [session, setSession] = useState<Session | null>(null)
   const [question, setQuestion] = useState('')
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState(false)
+  const [loginLoading, setLoginLoading] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const requestGeneration = useRef(0)
 
   useEffect(() => {
     fetch('/api/roles')
-      .then((response) => {
-        if (!response.ok) throw new Error('Could not load roles')
-        return response.json()
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Could not load demo users')
+        return response.json() as Promise<DemoUser[]>
       })
-      .then((data: Role[]) => {
-        setRoles(data)
-        if (data.length) setRole(data[0].id)
+      .then((users) => {
+        setDemoUsers(users)
+        if (users.length) setSelectedEmail(users[0].email)
       })
       .catch((err: Error) => setError(err.message))
   }, [])
 
-  const roleLabel = useMemo(
-    () => roles.find((item) => item.id === role)?.label ?? 'Your role',
-    [role, roles],
-  )
+  async function submitLogin(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedEmail || loginLoading) return
+
+    setLoginLoading(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: selectedEmail }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail ?? 'Could not sign in')
+      setSession({ token: data.token, user: data.user })
+      setMessages([])
+      setQuestion('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not sign in')
+    } finally {
+      setLoginLoading(false)
+    }
+  }
+
+  function switchUser(message = '') {
+    requestGeneration.current += 1
+    setSession(null)
+    setMessages([])
+    setQuestion('')
+    setError('')
+    setNotice(message)
+    setLoading(false)
+  }
 
   async function submitQuestion(event: FormEvent) {
     event.preventDefault()
     const text = question.trim()
-    if (!text || !role || loading) return
+    if (!text || !session || loading) return
 
+    const generation = requestGeneration.current
+    const activeSession = session
     setLoading(true)
     setError('')
+    setNotice('')
     setMessages((current) => [
       ...current,
       { id: Date.now(), kind: 'question', text },
@@ -67,20 +118,77 @@ function App() {
     try {
       const response = await fetch('/api/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role, question: text }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeSession.token}`,
+        },
+        body: JSON.stringify({ question: text }),
       })
       const data = await response.json()
+      if (generation !== requestGeneration.current) return
+      if (response.status === 401) {
+        switchUser('Your session expired. Please sign in again.')
+        return
+      }
       if (!response.ok) throw new Error(data.detail ?? 'The request failed')
       setMessages((current) => [
         ...current,
-        { id: Date.now() + 1, kind: 'answer', text: data.answer, response: data },
+        {
+          id: Date.now() + 1,
+          kind: 'answer',
+          text: data.answer,
+          response: data,
+          answeredAs: activeSession.user.role_label,
+        },
       ])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The request failed')
+      if (generation === requestGeneration.current) {
+        setError(err instanceof Error ? err.message : 'The request failed')
+      }
     } finally {
-      setLoading(false)
+      if (generation === requestGeneration.current) setLoading(false)
     }
+  }
+
+  if (!session) {
+    return (
+      <main className="app-shell">
+        <section className="login-card">
+          <div className="brand login-brand">
+            <span className="brand-mark" aria-hidden="true">S</span>
+            <span>Scope</span>
+          </div>
+          <p className="eyebrow">Permission-aware knowledge</p>
+          <h1>Sign in to Scope</h1>
+          <p className="login-description">
+            Choose a fictional demo identity to explore role-scoped answers.
+          </p>
+          {notice && <div className="notice" role="status">{notice}</div>}
+          {error && <div className="error" role="alert">{error}</div>}
+          <form className="question-form" onSubmit={submitLogin}>
+            <label htmlFor="demo-user">Demo user</label>
+            <select
+              id="demo-user"
+              value={selectedEmail}
+              onChange={(event) => setSelectedEmail(event.target.value)}
+              disabled={!demoUsers.length || loginLoading}
+            >
+              {demoUsers.map((user) => (
+                <option key={user.email} value={user.email}>
+                  {user.name} · {user.role_label}
+                </option>
+              ))}
+            </select>
+            <button type="submit" disabled={!selectedEmail || loginLoading}>
+              {loginLoading ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+          <p className="demo-notice">
+            Demo only — identity is simulated with demo users, not authenticated through SSO.
+          </p>
+        </section>
+      </main>
+    )
   }
 
   return (
@@ -90,22 +198,24 @@ function App() {
           <span className="brand-mark" aria-hidden="true">S</span>
           <span>Scope</span>
         </div>
-        <label className="role-picker">
-          <span>Simulate role</span>
-          <select value={role} onChange={(event) => setRole(event.target.value)}>
-            {roles.map((item) => (
-              <option key={item.id} value={item.id}>{item.label}</option>
-            ))}
-          </select>
-        </label>
+        <div className="session-controls">
+          <span>
+            Signed in as <strong>{session.user.name}</strong> ({session.user.role_label})
+          </span>
+          <button type="button" className="switch-user" onClick={() => switchUser()}>
+            Switch user
+          </button>
+        </div>
       </header>
 
       <section className="workspace">
         <div className="intro">
           <p className="eyebrow">Permission-aware knowledge</p>
           <h1>Ask Scope</h1>
-          <p>Simulating {roleLabel}: results use this role’s document access.</p>
-          <p className="demo-notice">Demo only — the selected role is not authenticated.</p>
+          <p>Answers use documents available to {session.user.role_label}.</p>
+          <p className="demo-notice">
+            Demo only — identity is simulated with demo users, not authenticated through SSO.
+          </p>
         </div>
 
         <div className="conversation" aria-live="polite">
@@ -122,6 +232,9 @@ function App() {
               ) : (
                 <>
                   <p>{message.text}</p>
+                  {message.answeredAs && (
+                    <span className="answered-as">Answered as {message.answeredAs}</span>
+                  )}
                   {message.response?.citations.length ? (
                     <div className="citations">
                       <span>Sources</span>
@@ -156,10 +269,10 @@ function App() {
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="What policy applies to my team?"
               maxLength={500}
-              disabled={loading || !role}
+              disabled={loading}
             />
-            <button type="submit" disabled={loading || !role || !question.trim()}>
-              Ask
+            <button type="submit" disabled={loading || !question.trim()}>
+              {loading ? 'Asking…' : 'Ask'}
             </button>
           </div>
         </form>

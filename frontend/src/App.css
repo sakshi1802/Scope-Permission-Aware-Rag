@@ -50,6 +50,113 @@
   background: white;
 }
 
+.session-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #667085;
+  font-size: 14px;
+}
+
+.session-controls strong { color: #252a3a; }
+
+.switch-user {
+  min-height: 38px;
+  padding: 0 12px;
+  color: #4f46b8;
+  background: white;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.login-card {
+  width: min(440px, calc(100% - 32px));
+  margin: 10vh auto 0;
+  padding: 32px;
+  border: 1px solid #dfe4ef;
+  border-radius: 18px;
+  background: white;
+  box-shadow: 0 16px 48px rgba(33, 43, 54, 0.1);
+}
+
+.login-brand { margin-bottom: 36px; }
+
+.login-card .eyebrow {
+  margin: 0 0 8px;
+  color: #5b5bd6;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.login-card h1 {
+  margin: 0 0 8px;
+  font-size: 30px;
+  letter-spacing: -0.035em;
+}
+
+.login-description {
+  margin: 0 0 24px;
+  color: #667085;
+  line-height: 1.5;
+}
+
+.login-card .question-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.login-card .question-form label { margin: 0; }
+
+.login-card .question-form select {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid #d0d5dd;
+  border-radius: 9px;
+  background: white;
+}
+
+.login-card .question-form button {
+  height: 44px;
+  margin-top: 4px;
+  color: white;
+  background: #5b5bd6;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.login-card .question-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.login-card .demo-notice {
+  margin: 18px 0 0;
+  color: #8a5a16;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.notice {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  color: #344a75;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
 .workspace {
   width: min(880px, calc(100% - 40px));
   min-height: calc(100vh - 72px);
@@ -179,6 +286,13 @@
   font-weight: 700;
 }
 
+.answered-as {
+  display: block;
+  margin-top: 8px;
+  color: #667085;
+  font-size: 11px;
+}
+
 .thinking {
   align-self: flex-start;
   display: flex;
@@ -275,6 +389,14 @@
     gap: 4px;
   }
   .role-picker select { min-width: 150px; }
+  .session-controls {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    text-align: right;
+  }
+  .session-controls > span { max-width: 230px; }
+  .login-card { padding: 24px; }
   .workspace {
     width: min(100% - 24px, 880px);
     min-height: calc(100vh - 72px);
