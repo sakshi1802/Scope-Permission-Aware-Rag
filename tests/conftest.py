@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 
 import numpy as np
@@ -62,14 +63,20 @@ class SpyGenerate:
 
 
 @pytest.fixture(autouse=True)
-def isolate_auth_and_disable_network(monkeypatch):
+def isolate_auth_and_disable_network(monkeypatch, request):
     monkeypatch.setenv("JWT_SECRET", "test-only-signing-secret-1234567890")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.setattr(
-        app.llm,
-        "get_client",
-        lambda: (_ for _ in ()).throw(AssertionError("network call in test")),
-    )
+    if request.node.get_closest_marker("live") is not None:
+        if os.getenv("RUN_LIVE_EVAL", "").lower() != "true":
+            pytest.skip("set RUN_LIVE_EVAL=true to enable live Gemini evaluation")
+        if not os.getenv("GEMINI_API_KEY"):
+            pytest.skip("GEMINI_API_KEY is required for live Gemini evaluation")
+    else:
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.setattr(
+            app.llm,
+            "get_client",
+            lambda: (_ for _ in ()).throw(AssertionError("network call in test")),
+        )
     initialize_auth()
     with app.main._ask_requests_lock:
         app.main._ask_requests.clear()
