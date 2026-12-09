@@ -27,6 +27,11 @@ def test_resolve_allowed_roles_rejects_empty_and_unknown_roles():
         resolve_allowed_roles(["auditor"])
 
 
+def test_resolve_allowed_roles_rejects_unknown_role_even_with_all():
+    with pytest.raises(ValueError, match="unknown roles"):
+        resolve_allowed_roles(["all", "auditor"])
+
+
 def test_validate_role_rejects_unknown_role():
     validate_role("engineer")
     with pytest.raises(ValueError):
