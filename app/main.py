@@ -82,7 +82,13 @@ def rate_limited_user(user: DemoUser = Depends(current_user)) -> DemoUser:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_auth()
-    store = ChunkStore(GeminiEmbedder())
+    store = ChunkStore(
+        GeminiEmbedder(),
+        db_path=os.getenv("CHUNK_DB_PATH", ":memory:"),
+        cache_path=os.getenv(
+            "EMBEDDING_CACHE_PATH", str(ROOT / ".cache" / "embeddings.sqlite3")
+        ),
+    )
     store.index(load_chunks(DOCS_DIR))
     app.state.store = store
     yield

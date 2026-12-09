@@ -8,6 +8,7 @@ import numpy as np
 
 GEN_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
+EMBEDDING_MODEL_NAME = EMBED_MODEL
 REQUEST_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "30000"))
 RETRY_ATTEMPTS = int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))
 RETRY_INITIAL_DELAY = float(os.getenv("GEMINI_RETRY_INITIAL_DELAY", "0.5"))
@@ -95,6 +96,7 @@ def get_client():
 
 class GeminiEmbedder:
     batch_size = 100
+    model_name = EMBEDDING_MODEL_NAME
 
     def _embed(self, texts: list[str], task_type: str) -> np.ndarray:
         from google.genai import types
@@ -120,7 +122,7 @@ class GeminiEmbedder:
         return self._embed([text], "RETRIEVAL_QUERY")[0]
 
 
-def generate(system: str, prompt: str) -> str:
+def generate(system: str, prompt: str, max_output_tokens: int = 600) -> str:
     from google.genai import types
 
     response = _with_retries(
@@ -130,7 +132,7 @@ def generate(system: str, prompt: str) -> str:
             config=types.GenerateContentConfig(
                 system_instruction=system,
                 temperature=0,
-                max_output_tokens=600,
+                max_output_tokens=max_output_tokens,
                 response_mime_type="application/json",
             ),
         )

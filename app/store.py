@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,8 +34,66 @@ class Hit:
     score: float
 
 
+class EmbeddingCache:
+    def __init__(self, path: str | Path | None, model_name: str):
+        cache_path = str(path) if path is not None else ":memory:"
+        if cache_path != ":memory:":
+            Path(cache_path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(cache_path, check_same_thread=False)
+        self.db.execute(
+            """CREATE TABLE IF NOT EXISTS embeddings (
+                   cache_key TEXT PRIMARY KEY,
+                   vector BLOB NOT NULL
+               )"""
+        )
+        self.model_name = model_name
+
+    def documents(self, texts: list[str], embedder) -> np.ndarray:
+        keys = [
+            hashlib.sha256(f"{self.model_name}\0{text}".encode("utf-8")).hexdigest()
+            for text in texts
+        ]
+        vectors_by_key = {}
+        missing_texts = []
+        missing_keys = []
+        for key, text in zip(keys, texts):
+            cached = self.db.execute(
+                "SELECT vector FROM embeddings WHERE cache_key = ?", (key,)
+            ).fetchone()
+            if cached is not None:
+                vectors_by_key[key] = np.frombuffer(cached[0], dtype=np.float32)
+            elif key not in missing_keys:
+                missing_keys.append(key)
+                missing_texts.append(text)
+
+        if missing_texts:
+            generated = embedder.documents(missing_texts)
+            if len(generated) != len(missing_texts):
+                raise ValueError(
+                    "Embedder returned a different number of vectors than requested texts"
+                )
+            with self.db:
+                for key, vector in zip(missing_keys, generated):
+                    vector = np.asarray(vector, dtype=np.float32)
+                    blob = vector.tobytes()
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO embeddings VALUES (?, ?)",
+                        (key, blob),
+                    )
+                    vectors_by_key[key] = np.frombuffer(blob, dtype=np.float32)
+
+        if not keys:
+            return np.empty((0, 0), dtype=np.float32)
+        return np.vstack([vectors_by_key[key] for key in keys])
+
+
 class ChunkStore:
-    def __init__(self, embedder, db_path: str = ":memory:"):
+    def __init__(
+        self,
+        embedder,
+        db_path: str = ":memory:",
+        cache_path: str | Path | None = None,
+    ):
         self.embedder = embedder
         if db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -44,9 +103,17 @@ class ChunkStore:
                 "DROP TABLE IF EXISTS chunk_roles; DROP TABLE IF EXISTS chunks;"
             )
         self.db.executescript(SCHEMA)
+        self.embedding_cache = EmbeddingCache(
+            cache_path,
+            getattr(embedder, "model_name", type(embedder).__qualname__),
+        )
 
     def index(self, chunks: list[Chunk]) -> None:
-        vectors = self.embedder.documents([f"{c.doc_title}\n{c.text}" for c in chunks])
+        texts = [
+            chunk.embedding_text or f"{chunk.doc_title}\n{chunk.text}"
+            for chunk in chunks
+        ]
+        vectors = self.embedding_cache.documents(texts, self.embedder)
         if len(vectors) != len(chunks):
             raise ValueError(
                 f"Embedder returned {len(vectors)} vectors for {len(chunks)} chunks"
