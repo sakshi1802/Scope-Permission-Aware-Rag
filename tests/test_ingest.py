@@ -1,6 +1,11 @@
 from pathlib import Path
 
-from app.ingest import load_chunks, parse_doc
+from app.ingest import (
+    CHUNK_OVERLAP_CHARS,
+    MAX_CHUNK_CHARS,
+    load_chunks,
+    parse_doc,
+)
 from app.rbac import ROLES
 
 
@@ -48,3 +53,49 @@ def test_confidential_documents_have_role_scoped_access():
     assert access_by_doc["confidential-finance-plan"] == {"finance", "eng_manager"}
     assert access_by_doc["confidential-people-plan"] == {"hr", "eng_manager"}
     assert access_by_doc["confidential-product-roadmap"] == {"engineer", "eng_manager"}
+
+
+def test_heading_is_added_to_embedding_text_not_display_text(tmp_path):
+    path = tmp_path / "heading-policy.md"
+    path.write_text(
+        "---\ntitle: Heading Policy\nallowed_roles: [intern]\n---\n"
+        "# Work arrangements\n\nEmployees may work remotely.\n",
+        encoding="utf-8",
+    )
+
+    chunk = parse_doc(path)[0]
+
+    assert chunk.text == "Employees may work remotely."
+    assert chunk.embedding_text == (
+        "Heading Policy\nWork arrangements\nEmployees may work remotely."
+    )
+
+
+def test_oversized_paragraph_splits_with_stable_ids_and_overlap(tmp_path):
+    paragraph = " ".join(
+        f"Sentence {index:03d} carries enough context." for index in range(80)
+    )
+    path = tmp_path / "long-policy.md"
+    path.write_text(
+        "---\ntitle: Long Policy\nallowed_roles: [intern]\n---\n"
+        f"# Details\n\n{paragraph}\n",
+        encoding="utf-8",
+    )
+
+    chunks = parse_doc(path)
+    repeated_chunks = parse_doc(path)
+
+    embedding_parts = [chunk.embedding_text.splitlines()[-1] for chunk in chunks]
+
+    assert len(chunks) > 1
+    assert all(len(part) <= MAX_CHUNK_CHARS for part in embedding_parts)
+    assert all(chunk.text == paragraph for chunk in chunks)
+    assert [chunk.id for chunk in chunks] == [
+        f"long-policy#p1.{index}" for index in range(1, len(chunks) + 1)
+    ]
+    assert [chunk.id for chunk in chunks] == [
+        chunk.id for chunk in repeated_chunks
+    ]
+    assert (
+        embedding_parts[0][-CHUNK_OVERLAP_CHARS:].strip() in embedding_parts[1]
+    )

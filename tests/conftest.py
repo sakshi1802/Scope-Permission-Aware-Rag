@@ -111,6 +111,20 @@ def api_client(role_corpus):
 
 
 @pytest.fixture
+def rate_limited_client(role_corpus):
+    application = create_app(
+        embedder_factory=FakeEmbedder,
+        answer_generator=SpyGenerate(),
+        docs_dir=role_corpus,
+        chunk_db_path=":memory:",
+        embedding_cache_path=":memory:",
+        rate_limit_per_min=1,
+    )
+    with TestClient(application) as client:
+        yield client
+
+
+@pytest.fixture
 def login():
     def _login(client, email="ava@scope.dev"):
         response = client.post("/api/login", json={"email": email})
