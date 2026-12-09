@@ -48,6 +48,9 @@ class EmbeddingCache:
         )
         self.model_name = model_name
 
+    def close(self) -> None:
+        self.db.close()
+
     def documents(self, texts: list[str], embedder) -> np.ndarray:
         keys = [
             hashlib.sha256(f"{self.model_name}\0{text}".encode("utf-8")).hexdigest()
@@ -107,6 +110,10 @@ class ChunkStore:
             cache_path,
             getattr(embedder, "model_name", type(embedder).__qualname__),
         )
+
+    def close(self) -> None:
+        self.db.close()
+        self.embedding_cache.close()
 
     def index(self, chunks: list[Chunk]) -> None:
         texts = [

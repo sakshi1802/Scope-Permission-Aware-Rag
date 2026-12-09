@@ -21,10 +21,13 @@ def test_search_filters_by_role_before_ranking():
     store = ChunkStore(FakeEmbedder())
     store.index(chunks)
 
-    hits = store.search("Finance info", "intern")
+    try:
+        hits = store.search("Finance info", "intern")
 
-    assert [hit.id for hit in hits] == ["public#p1"]
-    assert store.docs_for_role("intern") == [{"id": "public", "title": "Public"}]
+        assert [hit.id for hit in hits] == ["public#p1"]
+        assert store.docs_for_role("intern") == [{"id": "public", "title": "Public"}]
+    finally:
+        store.close()
 
 
 class CountingEmbedder:
@@ -46,16 +49,22 @@ def test_embedding_cache_reuses_unchanged_text_and_reembeds_changes(tmp_path):
     chunk = Chunk("memo#p1", "memo", "Memo", 1, "Original text", ("intern",))
 
     first_embedder = CountingEmbedder()
-    ChunkStore(first_embedder, cache_path=cache_path).index([chunk])
+    first_store = ChunkStore(first_embedder, cache_path=cache_path)
+    first_store.index([chunk])
+    first_store.close()
     assert len(first_embedder.document_calls) == 1
 
     cached_embedder = CountingEmbedder()
-    ChunkStore(cached_embedder, cache_path=cache_path).index([chunk])
+    cached_store = ChunkStore(cached_embedder, cache_path=cache_path)
+    cached_store.index([chunk])
+    cached_store.close()
     assert cached_embedder.document_calls == []
 
     changed = Chunk("memo#p1", "memo", "Memo", 1, "Changed text", ("intern",))
     changed_embedder = CountingEmbedder()
-    ChunkStore(changed_embedder, cache_path=cache_path).index([changed])
+    changed_store = ChunkStore(changed_embedder, cache_path=cache_path)
+    changed_store.index([changed])
+    changed_store.close()
     assert len(changed_embedder.document_calls) == 1
 
 
@@ -63,10 +72,17 @@ def test_file_database_preserves_index_when_store_reopens(tmp_path):
     db_path = tmp_path / "chunks.sqlite3"
     chunk = Chunk("memo#p1", "memo", "Memo", 1, "Persistent text", ("intern",))
 
-    ChunkStore(CountingEmbedder(), db_path=str(db_path)).index([chunk])
+    initial = ChunkStore(CountingEmbedder(), db_path=str(db_path))
+    initial.index([chunk])
+    initial.close()
     reopened = ChunkStore(CountingEmbedder(), db_path=str(db_path))
 
-    assert reopened.docs_for_role("intern") == [{"id": "memo", "title": "Memo"}]
+    try:
+        assert reopened.docs_for_role("intern") == [
+            {"id": "memo", "title": "Memo"}
+        ]
+    finally:
+        reopened.close()
 
 
 def test_index_rejects_mismatched_vector_count():
@@ -77,4 +93,7 @@ def test_index_rejects_mismatched_vector_count():
     chunk = Chunk("memo#p1", "memo", "Memo", 1, "Text", ("intern",))
 
     with pytest.raises(ValueError, match="0 vectors for 1 chunks"):
-        store.index([chunk])
+        try:
+            store.index([chunk])
+        finally:
+            store.close()

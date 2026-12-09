@@ -119,9 +119,12 @@ def create_app(
                 "EMBEDDING_CACHE_PATH", str(ROOT / ".cache" / "embeddings.sqlite3")
             ),
         )
-        store.index(load_chunks(docs_dir))
-        application.state.store = store
-        yield
+        try:
+            store.index(load_chunks(docs_dir))
+            application.state.store = store
+            yield
+        finally:
+            store.close()
 
     application = FastAPI(
         title="Scope",
