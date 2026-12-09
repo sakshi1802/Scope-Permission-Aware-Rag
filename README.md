@@ -133,11 +133,25 @@ Replace this placeholder with a screenshot of the running application.
 Run backend tests from the repository root:
 
 ```powershell
-pytest -q
+pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q
 ```
 
 ```sh
-pytest -q
+pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q
+```
+
+The normal test suite is offline and uses synthetic documents and fake model
+dependencies. The optional live Gemini check is skipped by default; run it
+only when you intentionally want to make real Gemini requests and have already
+set `GEMINI_API_KEY` in the process environment:
+
+```powershell
+$env:RUN_LIVE_EVAL = "true"
+pytest -m live -q
+```
+
+```sh
+RUN_LIVE_EVAL=true pytest -m live -q
 ```
 
 Frontend checks:

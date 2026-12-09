@@ -6,4 +6,5 @@ pyyaml
 google-genai
 httpx
 pytest
+pytest-cov
 PyJWT
