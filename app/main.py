@@ -57,18 +57,17 @@ MAX_QUESTION_CHARS = _bounded_int("MAX_QUESTION_CHARS", 500, 1, 2000)
 RATE_LIMIT_PER_MIN = _bounded_int("RATE_LIMIT_PER_MIN", 20, 1, 10000)
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").strip().lower() == "true"
 
-
 _ask_requests: dict[str, deque[float]] = defaultdict(deque)
 _ask_requests_lock = threading.Lock()
 
 
-def rate_limited_user(user: DemoUser = Depends(current_user)) -> DemoUser:
+def _check_rate_limit(user: DemoUser, limit: int) -> DemoUser:
     now = time.monotonic()
     with _ask_requests_lock:
         requests = _ask_requests[user.email]
         while requests and requests[0] <= now - 60:
             requests.popleft()
-        if len(requests) >= RATE_LIMIT_PER_MIN:
+        if len(requests) >= limit:
             retry_after = max(1, math.ceil(60 - (now - requests[0])))
             raise HTTPException(
                 status_code=429,
@@ -79,28 +78,8 @@ def rate_limited_user(user: DemoUser = Depends(current_user)) -> DemoUser:
     return user
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    initialize_auth()
-    store = ChunkStore(
-        GeminiEmbedder(),
-        db_path=os.getenv("CHUNK_DB_PATH", ":memory:"),
-        cache_path=os.getenv(
-            "EMBEDDING_CACHE_PATH", str(ROOT / ".cache" / "embeddings.sqlite3")
-        ),
-    )
-    store.index(load_chunks(DOCS_DIR))
-    app.state.store = store
-    yield
-
-
-app = FastAPI(
-    title="Scope",
-    lifespan=lifespan,
-    docs_url="/docs" if ENABLE_DOCS else None,
-    redoc_url="/redoc" if ENABLE_DOCS else None,
-    openapi_url="/openapi.json" if ENABLE_DOCS else None,
-)
+def rate_limited_user(user: DemoUser = Depends(current_user)) -> DemoUser:
+    return _check_rate_limit(user, RATE_LIMIT_PER_MIN)
 
 
 class AskRequest(BaseModel):
@@ -118,49 +97,95 @@ class LoginRequest(BaseModel):
     email: str
 
 
-@app.get("/api/health")
-def health():
-    return {"ok": True}
+def create_app(
+    embedder_factory=GeminiEmbedder,
+    answer_generator=generate,
+    docs_dir=DOCS_DIR,
+    enable_docs=ENABLE_DOCS,
+    chunk_db_path: str | Path | None = None,
+    embedding_cache_path: str | Path | None = None,
+    rate_limit_per_min: int | None = None,
+) -> FastAPI:
+    """Create the API app; dependencies can be substituted for deterministic tests."""
 
-
-@app.get("/api/roles")
-def roles():
-    # Demo-only user picker; this endpoint does not authenticate callers.
-    return [
-        {"name": user.name, "email": user.email, "role_label": user.role_label}
-        for user in DEMO_USERS.values()
-    ]
-
-
-@app.get("/api/docs")
-def docs(user: DemoUser = Depends(current_user)):
-    return app.state.store.docs_for_role(user.role)
-
-
-@app.post("/api/ask")
-def ask(body: AskRequest, user: DemoUser = Depends(rate_limited_user)):
-    try:
-        return answer_question(
-            body.question, user.role, app.state.store, generate,
-            top_k=TOP_K, min_score=MIN_SCORE,
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        initialize_auth()
+        store = ChunkStore(
+            embedder_factory(),
+            db_path=chunk_db_path or os.getenv("CHUNK_DB_PATH", ":memory:"),
+            cache_path=embedding_cache_path
+            or os.getenv(
+                "EMBEDDING_CACHE_PATH", str(ROOT / ".cache" / "embeddings.sqlite3")
+            ),
         )
-    except Exception:
-        logger.exception("Question answering failed for user %s", user.email)
-        raise HTTPException(503, "The model is unavailable right now. Please try again.")
+        store.index(load_chunks(docs_dir))
+        application.state.store = store
+        yield
+
+    application = FastAPI(
+        title="Scope",
+        lifespan=lifespan,
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
+        openapi_url="/openapi.json" if enable_docs else None,
+    )
+
+    if rate_limit_per_min is None:
+        ask_user_dependency = rate_limited_user
+    else:
+        def ask_user_dependency(user: DemoUser = Depends(current_user)) -> DemoUser:
+            return _check_rate_limit(user, rate_limit_per_min)
+
+    @application.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    @application.get("/api/roles")
+    def roles():
+        # Demo-only user picker; this endpoint does not authenticate callers.
+        return [
+            {"name": user.name, "email": user.email, "role_label": user.role_label}
+            for user in DEMO_USERS.values()
+        ]
+
+    @application.get("/api/docs")
+    def docs(user: DemoUser = Depends(current_user)):
+        return application.state.store.docs_for_role(user.role)
+
+    @application.post("/api/ask")
+    def ask(body: AskRequest, user: DemoUser = Depends(ask_user_dependency)):
+        try:
+            return answer_question(
+                body.question,
+                user.role,
+                application.state.store,
+                answer_generator,
+                top_k=TOP_K,
+                min_score=MIN_SCORE,
+            )
+        except Exception:
+            logger.exception("Question answering failed for user %s", user.email)
+            raise HTTPException(
+                503, "The model is unavailable right now. Please try again."
+            )
+
+    @application.post("/api/login")
+    def login(body: LoginRequest):
+        user = DEMO_USERS.get(body.email.strip().lower())
+        if user is None:
+            raise HTTPException(status_code=401, detail="Unknown demo user")
+        return {"token": create_access_token(user), "user": public_user(user)}
+
+    @application.get("/api/me")
+    def me(user: DemoUser = Depends(current_user)):
+        return public_user(user)
+
+    if FRONTEND_DIST.exists():
+        application.mount(
+            "/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend"
+        )
+    return application
 
 
-@app.post("/api/login")
-def login(body: LoginRequest):
-    user = DEMO_USERS.get(body.email.strip().lower())
-    if user is None:
-        raise HTTPException(status_code=401, detail="Unknown demo user")
-    return {"token": create_access_token(user), "user": public_user(user)}
-
-
-@app.get("/api/me")
-def me(user: DemoUser = Depends(current_user)):
-    return public_user(user)
-
-
-if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
+app = create_app()
