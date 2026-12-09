@@ -28,7 +28,7 @@ def _hard_split_sentence(sentence: str) -> list[str]:
     pieces = []
     while len(remaining) > MAX_CHUNK_CHARS:
         split_at = remaining.rfind(" ", 0, MAX_CHUNK_CHARS + 1)
-        if split_at <= 0:
+        if split_at <= CHUNK_OVERLAP_CHARS:
             split_at = MAX_CHUNK_CHARS
         piece = remaining[:split_at].strip()
         pieces.append(piece)
