@@ -32,10 +32,12 @@ DEMO_USERS = {
 }
 
 _jwt_secret: str | None = None
+_token_ttl_minutes = 60
 
 
 def initialize_auth() -> None:
     global _jwt_secret
+    global _token_ttl_minutes
 
     secret = os.getenv("JWT_SECRET", "").strip()
     if not secret:
@@ -46,10 +48,10 @@ def initialize_auth() -> None:
     _jwt_secret = secret
 
     try:
-        ttl_minutes = int(os.getenv("TOKEN_TTL_MINUTES", "60"))
+        _token_ttl_minutes = int(os.getenv("TOKEN_TTL_MINUTES", "60"))
     except ValueError as exc:
         raise RuntimeError("TOKEN_TTL_MINUTES must be a positive integer") from exc
-    if ttl_minutes < 1:
+    if _token_ttl_minutes < 1:
         raise RuntimeError("TOKEN_TTL_MINUTES must be a positive integer")
 
 
@@ -70,8 +72,9 @@ def public_user(user: DemoUser) -> dict[str, str]:
 
 
 def create_access_token(user: DemoUser) -> str:
-    ttl_minutes = int(os.getenv("TOKEN_TTL_MINUTES", "60"))
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)
+    if _jwt_secret is None:
+        initialize_auth()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=_token_ttl_minutes)
     return jwt.encode(
         {"sub": user.email, "role": user.role, "exp": expires_at},
         _secret(),

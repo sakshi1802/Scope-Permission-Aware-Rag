@@ -1,5 +1,6 @@
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -7,9 +8,7 @@ from app.ingest import Chunk
 from app.rbac import validate_role
 
 SCHEMA = """
-DROP TABLE IF EXISTS chunk_roles;
-DROP TABLE IF EXISTS chunks;
-CREATE TABLE chunks (
+CREATE TABLE IF NOT EXISTS chunks (
     id TEXT PRIMARY KEY,
     doc_id TEXT NOT NULL,
     doc_title TEXT NOT NULL,
@@ -17,7 +16,7 @@ CREATE TABLE chunks (
     text TEXT NOT NULL,
     embedding BLOB NOT NULL
 );
-CREATE TABLE chunk_roles (
+CREATE TABLE IF NOT EXISTS chunk_roles (
     chunk_id TEXT NOT NULL REFERENCES chunks(id),
     role TEXT NOT NULL,
     PRIMARY KEY (chunk_id, role)
@@ -37,22 +36,50 @@ class Hit:
 class ChunkStore:
     def __init__(self, embedder, db_path: str = ":memory:"):
         self.embedder = embedder
+        if db_path != ":memory:":
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(db_path, check_same_thread=False)
+        if db_path == ":memory:":
+            self.db.executescript(
+                "DROP TABLE IF EXISTS chunk_roles; DROP TABLE IF EXISTS chunks;"
+            )
         self.db.executescript(SCHEMA)
 
     def index(self, chunks: list[Chunk]) -> None:
         vectors = self.embedder.documents([f"{c.doc_title}\n{c.text}" for c in chunks])
+        if len(vectors) != len(chunks):
+            raise ValueError(
+                f"Embedder returned {len(vectors)} vectors for {len(chunks)} chunks"
+            )
         with self.db:
             for chunk, vector in zip(chunks, vectors):
                 self.db.execute(
-                    "INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?)",
+                    """INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(id) DO UPDATE SET
+                           doc_id = excluded.doc_id,
+                           doc_title = excluded.doc_title,
+                           para = excluded.para,
+                           text = excluded.text,
+                           embedding = excluded.embedding""",
                     (chunk.id, chunk.doc_id, chunk.doc_title, chunk.para, chunk.text,
                      np.asarray(vector, dtype=np.float32).tobytes()),
                 )
+                self.db.execute("DELETE FROM chunk_roles WHERE chunk_id = ?", (chunk.id,))
                 self.db.executemany(
                     "INSERT INTO chunk_roles VALUES (?, ?)",
                     [(chunk.id, role) for role in chunk.allowed_roles],
                 )
+            if chunks:
+                placeholders = ",".join("?" for _ in chunks)
+                self.db.execute(
+                    f"DELETE FROM chunks WHERE id NOT IN ({placeholders})",
+                    [chunk.id for chunk in chunks],
+                )
+            else:
+                self.db.execute("DELETE FROM chunks")
+            self.db.execute(
+                "DELETE FROM chunk_roles WHERE chunk_id NOT IN (SELECT id FROM chunks)"
+            )
 
     def docs_for_role(self, role: str) -> list[dict]:
         validate_role(role)

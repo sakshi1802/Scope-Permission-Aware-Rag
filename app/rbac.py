@@ -10,11 +10,11 @@ ROLES = {
 def resolve_allowed_roles(declared: list[str]) -> list[str]:
     if not declared:
         raise ValueError("allowed_roles must not be empty")
-    if "all" in declared:
-        return list(ROLES)
-    unknown = [r for r in declared if r not in ROLES]
+    unknown = [r for r in declared if r not in ROLES and r != "all"]
     if unknown:
         raise ValueError(f"unknown roles in allowed_roles: {unknown}")
+    if "all" in declared:
+        return list(ROLES)
     return sorted(set(declared))
 
 
