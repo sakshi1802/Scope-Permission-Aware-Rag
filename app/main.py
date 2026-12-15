@@ -168,7 +168,11 @@ def create_app(
                 min_score=MIN_SCORE,
             )
         except Exception:
-            logger.exception("Question answering failed for user %s", user.email)
+            logger.warning(
+                "Question answering failed for user %s",
+                user.email,
+                exc_info=False,
+            )
             raise HTTPException(
                 503, "The model is unavailable right now. Please try again."
             )
