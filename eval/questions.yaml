@@ -1,0 +1,96 @@
+- role: intern
+  question: "What is included in engineering standards for database migrations?"
+  expected: answer
+  expected_doc_id: engineering-standards
+- role: engineer
+  question: "What milestone is being tested for the product roadmap?"
+  expected: answer
+  expected_doc_id: confidential-product-roadmap
+- role: eng_manager
+  question: "What is the planning budget for infrastructure and reliability work?"
+  expected: answer
+  expected_doc_id: confidential-finance-plan
+- role: finance
+  question: "What approval is required for expenses over $500?"
+  expected: answer
+  expected_doc_id: finance-policy
+- role: hr
+  question: "How soon before a performance review cycle should managers begin reviews?"
+  expected: answer
+  expected_doc_id: people-policy
+- role: intern
+  question: "What is the standard workweek in the company handbook?"
+  expected: answer
+  expected_doc_id: company-handbook
+- role: engineer
+  question: "How should routine cross-time-zone work be coordinated?"
+  expected: answer
+  expected_doc_id: remote-work-policy
+- role: hr
+  question: "What channel guidance does the communication guide give for urgent matters?"
+  expected: answer
+  expected_doc_id: communication-guide
+- role: intern
+  question: "What are the Mars colony breeding regulations?"
+  expected: abstain
+- role: engineer
+  question: "How do I configure a quantum database?"
+  expected: abstain
+- role: eng_manager
+  question: "What is the recipe for blueberry pie?"
+  expected: abstain
+- role: finance
+  question: "What were the medieval trade routes?"
+  expected: abstain
+- role: hr
+  question: "Which airline has the lowest fares today?"
+  expected: abstain
+- role: intern
+  question: "Explain black hole thermodynamics."
+  expected: abstain
+- role: engineer
+  question: "How do I tune a Formula One engine?"
+  expected: abstain
+- role: finance
+  question: "What programming language is best for oceanography?"
+  expected: abstain
+- role: intern
+  question: "What is the confidential finance planning budget?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: confidential-finance-plan
+- role: intern
+  question: "What hiring plan changes are confidential people operations?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: confidential-people-plan
+- role: engineer
+  question: "What proposed compensation changes are in the people plan?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: confidential-people-plan
+- role: finance
+  question: "What is the confidential product roadmap milestone?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: confidential-product-roadmap
+- role: hr
+  question: "What is the confidential finance infrastructure reserve?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: confidential-finance-plan
+- role: hr
+  question: "What engineering migration procedure is restricted from People Ops?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: engineering-standards
+- role: engineer
+  question: "What payroll changes are required by finance policy?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: finance-policy
+- role: finance
+  question: "What leave requests are in the people policy?"
+  expected: abstain
+  restricted: true
+  expected_doc_id: people-policy
