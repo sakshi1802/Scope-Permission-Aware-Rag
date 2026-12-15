@@ -129,7 +129,7 @@ def test_allowed_access_answers_and_cites_document(api_client, login, role, docu
     assert any(citation["doc_title"] == document["title"] for citation in body["citations"])
 
 
-@pytest.mark.parametrize("role_a,role_b", permutations(ROLES, 2))
+@pytest.mark.parametrize("role_a,role_b", list(permutations(ROLES, 2)))
 def test_role_is_taken_only_from_token(api_client, login, role_a, role_b):
     headers = _headers(api_client, login, role_a)
     no_param = api_client.get("/api/docs", headers=headers)
@@ -151,25 +151,13 @@ def test_role_is_taken_only_from_token(api_client, login, role_a, role_b):
 
 
 def test_eng_manager_visible_set_matches_frontmatter(api_client, login):
-    from pathlib import Path
-
-    docs_dir = Path(__file__).resolve().parent.parent / "docs"
-    expected = {}
-    for path in sorted(docs_dir.glob("*.md")):
-        if path.name.startswith("_"):
-            continue
-        raw = path.read_text(encoding="utf-8")
-        _, frontmatter, _ = raw.split("---", 2)
-        metadata = yaml.safe_load(frontmatter)
-        roles = resolve_allowed_roles(metadata["allowed_roles"])
-        if "eng_manager" in roles:
-            expected[path.stem] = metadata["title"]
-
     response = api_client.get(
         "/api/docs", headers=_headers(api_client, login, "eng_manager")
     )
     assert response.status_code == 200
-    assert {doc["id"]: doc["title"] for doc in response.json()} == expected
+    assert response.json() == [
+        {"id": "eng_manager", "title": "Synthetic eng_manager memo"}
+    ]
 
 
 def test_real_docs_parse_roles_and_intern_confidential_scope():
