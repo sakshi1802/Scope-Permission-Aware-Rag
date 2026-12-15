@@ -21,6 +21,17 @@ ROLE_FACTS = {
     "hr": "crimson garden",
 }
 
+SYNTHETIC_CORPUS = {
+    role: {
+        "id": role,
+        "title": f"Synthetic {role} memo",
+        "text": f"The {role} reference marker is {fact}.",
+        "canary": fact,
+        "allowed_roles": [role],
+    }
+    for role, fact in ROLE_FACTS.items()
+}
+
 
 class FakeEmbedder:
     model_name = "test-token-hash-v1"
@@ -86,15 +97,15 @@ def isolate_auth_and_disable_network(monkeypatch, request):
 def role_corpus(tmp_path):
     docs_dir = tmp_path / "synthetic-docs"
     docs_dir.mkdir()
-    for role, fact in ROLE_FACTS.items():
+    for role, document in SYNTHETIC_CORPUS.items():
         (docs_dir / f"{role}.md").write_text(
             f"""---
-title: Synthetic {role} memo
+title: {document["title"]}
 allowed_roles:
-  - {role}
+{chr(10).join(f"  - {allowed_role}" for allowed_role in document["allowed_roles"])}
 ---
 # Synthetic details
-The {role} reference marker is {fact}.
+{document["text"]}
 """,
             encoding="utf-8",
         )
