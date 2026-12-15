@@ -45,11 +45,25 @@ def build_grounding_prompt(answer: str, hits) -> str:
 
 
 def parse_reply(raw: str) -> dict | None:
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
+    if not isinstance(raw, str) or len(raw) > 100_000:
+        return None
+
+    text = raw.strip()
     try:
         reply = json.loads(text)
     except json.JSONDecodeError:
-        return None
+        reply = None
+        decoder = json.JSONDecoder()
+        for index, character in enumerate(text):
+            if character != "{":
+                continue
+            try:
+                candidate, _ = decoder.raw_decode(text[index:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict):
+                reply = candidate
+                break
     return reply if isinstance(reply, dict) else None
 
 
