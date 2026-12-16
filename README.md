@@ -122,12 +122,6 @@ Open `http://localhost:5173`. Vite proxies `/api` requests to `http://localhost:
 | `CHUNK_DB_PATH` | `:memory:` | Optional local chunk database path |
 | `EMBEDDING_CACHE_PATH` | `.cache/embeddings.sqlite3` | Local SHA-256-keyed embedding cache |
 
-## Screenshot
-
-![Scope application screenshot placeholder](docs/screenshot.png)
-
-Replace this placeholder with a screenshot of the running application.
-
 ## Development and tests
 
 Run backend tests from the repository root:
