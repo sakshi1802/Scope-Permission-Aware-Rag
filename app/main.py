@@ -5,6 +5,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -55,10 +56,16 @@ TOP_K = _bounded_int("TOP_K", 4, 1, 20)
 MIN_SCORE = _bounded_float("MIN_SCORE", 0.55, 0, 1)
 MAX_QUESTION_CHARS = _bounded_int("MAX_QUESTION_CHARS", 500, 1, 2000)
 RATE_LIMIT_PER_MIN = _bounded_int("RATE_LIMIT_PER_MIN", 20, 1, 10000)
+GLOBAL_DAILY_REQUEST_CAP = _bounded_int(
+    "GLOBAL_DAILY_REQUEST_CAP", 0, 0, 1000000
+)
 ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").strip().lower() == "true"
 
 _ask_requests: dict[str, deque[float]] = defaultdict(deque)
 _ask_requests_lock = threading.Lock()
+_daily_request_count = 0
+_daily_request_date = None
+_daily_request_lock = threading.Lock()
 
 
 def _check_rate_limit(user: DemoUser, limit: int) -> DemoUser:
@@ -80,6 +87,38 @@ def _check_rate_limit(user: DemoUser, limit: int) -> DemoUser:
 
 def rate_limited_user(user: DemoUser = Depends(current_user)) -> DemoUser:
     return _check_rate_limit(user, RATE_LIMIT_PER_MIN)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _check_daily_request_cap(limit: int, now: datetime | None = None) -> None:
+    if limit == 0:
+        return
+
+    global _daily_request_count
+    global _daily_request_date
+
+    current_time = (now or _utc_now()).astimezone(timezone.utc)
+    current_date = current_time.date()
+    with _daily_request_lock:
+        if _daily_request_date != current_date:
+            _daily_request_date = current_date
+            _daily_request_count = 0
+        if _daily_request_count >= limit:
+            tomorrow = current_time.replace(
+                hour=0, minute=0, second=0, microsecond=0
+            ) + timedelta(days=1)
+            retry_after = max(
+                1, math.ceil((tomorrow - current_time).total_seconds())
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Demo limit reached, try again tomorrow",
+                headers={"Retry-After": str(retry_after)},
+            )
+        _daily_request_count += 1
 
 
 class AskRequest(BaseModel):
@@ -105,6 +144,8 @@ def create_app(
     chunk_db_path: str | Path | None = None,
     embedding_cache_path: str | Path | None = None,
     rate_limit_per_min: int | None = None,
+    global_daily_request_cap: int | None = None,
+    utc_clock=None,
 ) -> FastAPI:
     """Create the API app; dependencies can be substituted for deterministic tests."""
 
@@ -140,6 +181,19 @@ def create_app(
         def ask_user_dependency(user: DemoUser = Depends(current_user)) -> DemoUser:
             return _check_rate_limit(user, rate_limit_per_min)
 
+    daily_cap = (
+        GLOBAL_DAILY_REQUEST_CAP
+        if global_daily_request_cap is None
+        else global_daily_request_cap
+    )
+    daily_clock = utc_clock or _utc_now
+
+    def daily_capped_user(
+        user: DemoUser = Depends(ask_user_dependency),
+    ) -> DemoUser:
+        _check_daily_request_cap(daily_cap, daily_clock())
+        return user
+
     @application.get("/api/health")
     def health():
         return {"ok": True}
@@ -157,7 +211,7 @@ def create_app(
         return application.state.store.docs_for_role(user.role)
 
     @application.post("/api/ask")
-    def ask(body: AskRequest, user: DemoUser = Depends(ask_user_dependency)):
+    def ask(body: AskRequest, user: DemoUser = Depends(daily_capped_user)):
         try:
             return answer_question(
                 body.question,

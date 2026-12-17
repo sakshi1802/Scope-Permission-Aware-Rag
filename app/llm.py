@@ -81,11 +81,17 @@ def _with_retries(operation: Callable[[], T]) -> T:
 def get_client():
     global _client
     if _client is None:
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise RuntimeError(
+                "GEMINI_API_KEY must be set before the application can embed documents"
+            )
+
         from google import genai
         from google.genai import types
 
         _client = genai.Client(
-            api_key=os.environ["GEMINI_API_KEY"],
+            api_key=api_key,
             http_options=types.HttpOptions(
                 timeout=REQUEST_TIMEOUT_MS,
                 retry_options=types.HttpRetryOptions(attempts=1),

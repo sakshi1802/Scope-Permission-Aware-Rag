@@ -12,6 +12,8 @@ import app.main
 from app.auth import DEMO_USERS, initialize_auth
 from app.main import create_app
 
+ORIGINAL_GET_CLIENT = app.llm.get_client
+
 
 ROLE_FACTS = {
     "intern": "copper comet",
@@ -91,6 +93,9 @@ def isolate_auth_and_disable_network(monkeypatch, request):
     initialize_auth()
     with app.main._ask_requests_lock:
         app.main._ask_requests.clear()
+    with app.main._daily_request_lock:
+        app.main._daily_request_count = 0
+        app.main._daily_request_date = None
 
 
 @pytest.fixture
