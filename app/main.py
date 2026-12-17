@@ -4,8 +4,9 @@ import os
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -64,7 +65,7 @@ ENABLE_DOCS = os.getenv("ENABLE_DOCS", "false").strip().lower() == "true"
 _ask_requests: dict[str, deque[float]] = defaultdict(deque)
 _ask_requests_lock = threading.Lock()
 _daily_request_count = 0
-_daily_request_date = None
+_daily_request_date: date | None = None
 _daily_request_lock = threading.Lock()
 
 
@@ -145,7 +146,7 @@ def create_app(
     embedding_cache_path: str | Path | None = None,
     rate_limit_per_min: int | None = None,
     global_daily_request_cap: int | None = None,
-    utc_clock=None,
+    utc_clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     """Create the API app; dependencies can be substituted for deterministic tests."""
 

@@ -148,9 +148,14 @@ def test_missing_gemini_key_has_clear_startup_error(
     with TestClient(application) as client:
         response = client.get("/api/health")
         assert application.state.startup_complete.wait(timeout=5)
+        headers = _login(client)
+        docs_response = client.get("/api/docs", headers=headers)
+        ask_response = _ask(client, headers)
 
     assert response.status_code == 200
     assert (
         "GEMINI_API_KEY must be set before the application can embed documents"
         in caplog.text
     )
+    assert docs_response.status_code == 503
+    assert ask_response.status_code == 503
