@@ -31,7 +31,8 @@ flowchart LR
 - The server looks up the token subject in its demo identity store and verifies that the token role matches that user's configured role.
 - SQLite filters chunks by the server-derived role **before** similarity ranking. Only those retrieved chunks are inserted into the Gemini prompt.
 - Answer citations must refer to IDs among the retrieved chunks.
-- `/api/ask` has a per-user in-memory rate limit. FastAPI's interactive API documentation is disabled unless `ENABLE_DOCS=true`.
+- `/api/ask` has a per-user rate limit and an optional global daily request cap. Both counters are in memory.
+- FastAPI's interactive API documentation is disabled unless `ENABLE_DOCS=true`.
 
 ### Not provided / not guaranteed
 
@@ -39,7 +40,7 @@ flowchart LR
 - There is no SSO, account verification, password, MFA, or production identity provider.
 - Citation IDs are checked, but the answer is not guaranteed to be entailed by the cited text. `STRICT_GROUNDING=true` enables a second model call as a best-effort check; it is not a guarantee.
 - Prompt instructions and delimiters reduce ambiguity but do not guarantee resistance to prompt injection.
-- The per-user rate limiter is process-local and resets on restart; it is not a distributed abuse-control system.
+- The rate limiter and daily request cap are process-local, reset on restart, and are not distributed abuse controls. The daily cap resets at UTC midnight.
 
 ## Limitations
 
@@ -111,6 +112,7 @@ Open `http://localhost:5173`. Vite proxies `/api` requests to `http://localhost:
 | `TOKEN_TTL_MINUTES` | `60` | Bearer token lifetime |
 | `ENABLE_DOCS` | `false` | Enable `/docs`, `/redoc`, and `/openapi.json` only when `true` |
 | `RATE_LIMIT_PER_MIN` | `20` | Per-user `/api/ask` limit per rolling minute |
+| `GLOBAL_DAILY_REQUEST_CAP` | `0` | Process-wide daily `/api/ask` limit; `0` disables it |
 | `TOP_K` | `4` | Retrieved passages (valid range 1–20) |
 | `MIN_SCORE` | `0.55` | Similarity threshold (valid range 0–1) |
 | `MAX_QUESTION_CHARS` | `500` | Question length after trimming (valid range 1–2000) |
@@ -122,16 +124,33 @@ Open `http://localhost:5173`. Vite proxies `/api` requests to `http://localhost:
 | `CHUNK_DB_PATH` | `:memory:` | Optional local chunk database path |
 | `EMBEDDING_CACHE_PATH` | `.cache/embeddings.sqlite3` | Local SHA-256-keyed embedding cache |
 
+## Deploy to Render
+
+1. In Render, choose **New → Blueprint** and connect this repository.
+2. Review the `scope-permission-aware-rag` web service from `render.yaml` and create it.
+3. In the service environment settings, enter your `GEMINI_API_KEY`. Render generates `JWT_SECRET` for the service.
+4. Wait for the Docker build and deployment to finish.
+5. Open the service URL shown by Render.
+
+The container serves both FastAPI and the built React app from one web service. It requires `GEMINI_API_KEY` to embed the documents; if it is missing, startup logs a clear error and `/api/ask` and `/api/docs` return 503 until the index is available. `/api/health` is a liveness check and responds while document embeddings are being prepared.
+
+### Before you make it public
+
+- Set a Google AI Studio quota or budget cap. The app's request cap is not a substitute for provider-side spend controls.
+- Use fictional data only; questions and document text are sent to Gemini.
+- `RATE_LIMIT_PER_MIN` limits each demo user to requests per rolling minute. `GLOBAL_DAILY_REQUEST_CAP` limits `/api/ask` requests across the current process, resets at UTC midnight, and returns 429 when reached. It is in memory, resets on restart, and is not shared across instances.
+- Free Render instances sleep when idle. On a cold start, the app re-embeds the documents; health responds immediately, but answering requests may be unavailable until indexing completes.
+
 ## Development and tests
 
 Run backend tests from the repository root:
 
 ```powershell
-pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q
+pytest --cov=app --cov-report=term-missing --cov-fail-under=85 -q
 ```
 
 ```sh
-pytest --cov=app --cov-report=term-missing --cov-fail-under=80 -q
+pytest --cov=app --cov-report=term-missing --cov-fail-under=85 -q
 ```
 
 The normal test suite is offline and uses synthetic documents and fake model
