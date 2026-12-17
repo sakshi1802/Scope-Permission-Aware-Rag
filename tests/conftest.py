@@ -129,6 +129,7 @@ def api_client(role_corpus):
         rate_limit_per_min=1000,
     )
     with TestClient(application) as client:
+        assert application.state.startup_complete.wait(timeout=10)
         client.generator = generator
         yield client
 
@@ -144,6 +145,7 @@ def rate_limited_client(role_corpus):
         rate_limit_per_min=1,
     )
     with TestClient(application) as client:
+        assert application.state.startup_complete.wait(timeout=10)
         yield client
 
 

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -5,7 +6,11 @@ from fastapi.testclient import TestClient
 
 import app.llm
 from app.main import create_app
-from tests.conftest import FakeEmbedder, ORIGINAL_GET_CLIENT, SpyGenerate
+from tests.conftest import (
+    FakeEmbedder,
+    ORIGINAL_GET_CLIENT,
+    SpyGenerate,
+)
 
 
 class Clock:
@@ -18,6 +23,7 @@ class Clock:
 
 @pytest.fixture
 def capped_client(role_corpus):
+    @contextmanager
     def create(limit, clock=None):
         application = create_app(
             embedder_factory=FakeEmbedder,
@@ -29,7 +35,9 @@ def capped_client(role_corpus):
             global_daily_request_cap=limit,
             utc_clock=clock,
         )
-        return TestClient(application)
+        with TestClient(application) as client:
+            assert application.state.startup_complete.wait(timeout=10)
+            yield client
 
     return create
 
@@ -97,8 +105,36 @@ def test_health_endpoint_returns_ok(capped_client):
     assert response.json() == {"ok": True}
 
 
+def test_health_responds_while_startup_embedding_runs(role_corpus):
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowEmbedder(FakeEmbedder):
+        def documents(self, texts):
+            started.set()
+            assert release.wait(timeout=5)
+            return super().documents(texts)
+
+    application = create_app(
+        embedder_factory=SlowEmbedder,
+        docs_dir=role_corpus,
+        chunk_db_path=":memory:",
+        embedding_cache_path=":memory:",
+    )
+    with TestClient(application) as client:
+        assert started.wait(timeout=5)
+        response = client.get("/api/health")
+        release.set()
+        assert application.state.startup_complete.wait(timeout=5)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 def test_missing_gemini_key_has_clear_startup_error(
-    role_corpus, monkeypatch
+    role_corpus, monkeypatch, caplog
 ):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(app.llm, "_client", None)
@@ -109,9 +145,12 @@ def test_missing_gemini_key_has_clear_startup_error(
         embedding_cache_path=":memory:",
     )
 
-    with pytest.raises(
-        RuntimeError,
-        match="GEMINI_API_KEY must be set before the application can embed documents",
-    ):
-        with TestClient(application):
-            pass
+    with TestClient(application) as client:
+        response = client.get("/api/health")
+        assert application.state.startup_complete.wait(timeout=5)
+
+    assert response.status_code == 200
+    assert (
+        "GEMINI_API_KEY must be set before the application can embed documents"
+        in caplog.text
+    )

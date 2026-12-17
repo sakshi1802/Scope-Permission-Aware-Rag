@@ -152,20 +152,51 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         initialize_auth()
-        store = ChunkStore(
-            embedder_factory(),
-            db_path=chunk_db_path or os.getenv("CHUNK_DB_PATH", ":memory:"),
-            cache_path=embedding_cache_path
-            or os.getenv(
-                "EMBEDDING_CACHE_PATH", str(ROOT / ".cache" / "embeddings.sqlite3")
-            ),
+        application.state.store = None
+        application.state.startup_complete = threading.Event()
+
+        def initialize_store() -> None:
+            store = None
+            try:
+                store = ChunkStore(
+                    embedder_factory(),
+                    db_path=chunk_db_path or os.getenv("CHUNK_DB_PATH", ":memory:"),
+                    cache_path=embedding_cache_path
+                    or os.getenv(
+                        "EMBEDDING_CACHE_PATH",
+                        str(ROOT / ".cache" / "embeddings.sqlite3"),
+                    ),
+                )
+                store.index(load_chunks(docs_dir))
+                application.state.store = store
+            except Exception as exc:
+                if store is not None:
+                    store.close()
+                if isinstance(exc, RuntimeError) and str(exc).startswith(
+                    "GEMINI_API_KEY"
+                ):
+                    logger.error("Document embedding failed during startup: %s", exc)
+                else:
+                    logger.error(
+                        "Document embedding failed during startup (%s)",
+                        type(exc).__name__,
+                    )
+            finally:
+                application.state.startup_complete.set()
+
+        startup_thread = threading.Thread(
+            target=initialize_store,
+            name="document-embedding-startup",
+            daemon=True,
         )
+        startup_thread.start()
         try:
-            store.index(load_chunks(docs_dir))
-            application.state.store = store
             yield
         finally:
-            store.close()
+            startup_thread.join()
+            store = application.state.store
+            if store is not None:
+                store.close()
 
     application = FastAPI(
         title="Scope",
@@ -208,15 +239,27 @@ def create_app(
 
     @application.get("/api/docs")
     def docs(user: DemoUser = Depends(current_user)):
-        return application.state.store.docs_for_role(user.role)
+        store = application.state.store
+        if store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Document index is not ready; check startup logs.",
+            )
+        return store.docs_for_role(user.role)
 
     @application.post("/api/ask")
     def ask(body: AskRequest, user: DemoUser = Depends(daily_capped_user)):
+        store = application.state.store
+        if store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Document index is not ready; check startup logs.",
+            )
         try:
             return answer_question(
                 body.question,
                 user.role,
-                application.state.store,
+                store,
                 answer_generator,
                 top_k=TOP_K,
                 min_score=MIN_SCORE,
