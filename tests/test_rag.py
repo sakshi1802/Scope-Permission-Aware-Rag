@@ -114,3 +114,11 @@ def test_unhashable_citation_abstains_instead_of_raising():
 
     assert result["abstained"] is True
     assert result["reason"] == "invalid_citation"
+
+
+def test_prompt_includes_escaped_document_title():
+    hit = FakeHit("policy#p1", "Finance \"Policy\"", 1, "Use MFA.", 0.9)
+
+    prompt = build_prompt("What is the finance policy?", [hit])
+
+    assert '<context id="policy#p1" title="Finance &quot;Policy&quot;">' in prompt

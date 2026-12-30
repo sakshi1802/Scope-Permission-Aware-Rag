@@ -65,7 +65,7 @@ class SpyGenerate:
         self.calls.append((system, prompt, max_output_tokens))
         if max_output_tokens == 32:
             return json.dumps({"supported": True})
-        match = re.search(r'<context id="([^"]+)">', prompt)
+        match = re.search(r'<context id="([^"]+)"[^>]*>', prompt)
         citations = [match.group(1)] if match else []
         return json.dumps(
             {
